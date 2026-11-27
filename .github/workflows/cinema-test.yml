@@ -1,0 +1,63 @@
+name: Cinema test
+
+# One-off check: can GitHub's servers read cinema.mv?
+# Start it by hand from the Actions tab (Run workflow button).
+on:
+  workflow_dispatch:
+
+jobs:
+  fetch-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch cinema.mv pages
+        run: |
+          python3 - <<'PY'
+          import sys, time, urllib.request, urllib.error
+
+          UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                "(KHTML, like Gecko) Version/17.0 Safari/605.1.15")
+          CHALLENGE = ["Just a moment", "cf-chl", "Attention Required", "Enable JavaScript and cookies"]
+
+          def fetch(url):
+              req = urllib.request.Request(url, headers={"User-Agent": UA})
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as r:
+                      return r.status, r.headers, r.read().decode("utf-8", "replace")
+              except urllib.error.HTTPError as e:
+                  return e.code, e.headers, e.read().decode("utf-8", "replace")
+              except Exception as e:
+                  return None, {}, repr(e)
+
+          def check(name, url, markers):
+              status, headers, body = fetch(url)
+              print("--- %s  %s" % (name, url))
+              print("status code      :", status)
+              print("page size (bytes):", len(body))
+              print("server header    :", headers.get("server") if headers else None)
+              print("cf-mitigated     :", headers.get("cf-mitigated") if headers else None)
+              challenge = [c for c in CHALLENGE if c in body]
+              print("challenge text   :", challenge or "none")
+              found = {}
+              for label, needle in markers.items():
+                  found[label] = body.count(needle)
+                  print("markup %-14s: %d" % (label, found[label]))
+              ok = status == 200 and not challenge and all(v > 0 for v in found.values())
+              print("RESULT           :", "OK" if ok else "PROBLEM")
+              print()
+              return ok
+
+          results = []
+          for attempt in (1, 2):
+              print("===== attempt %d =====" % attempt)
+              results.append(check("home", "https://cinema.mv/home", {"movie links": "/movie/"}))
+              results.append(check("schedule", "https://cinema.mv/schedule", {"schedule heading": "Schedule -"}))
+              if attempt == 1:
+                  time.sleep(5)
+
+          if all(results):
+              print("VERDICT: cinema.mv is NOT blocking GitHub Actions.")
+          else:
+              print("VERDICT: BLOCKED or unreadable from GitHub Actions. See the lines above.")
+              sys.exit(1)
+          PY
